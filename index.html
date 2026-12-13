@@ -261,6 +261,36 @@ HTML
             margin: 2px;
         }
 
+        .food-search-results, .selected-food-list {
+            display: grid;
+            gap: 8px;
+            margin: 8px 0 14px;
+        }
+
+        .food-result, .selected-food-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px;
+            background: #faf6f3;
+            border: 1px solid #e1d4cc;
+            border-radius: 10px;
+            font-size: 13px;
+        }
+
+        .food-result button, .selected-food-item button {
+            flex: 0 0 auto;
+            border: 0;
+            border-radius: 8px;
+            padding: 8px 10px;
+            color: #fff;
+            background: #8c7462;
+            cursor: pointer;
+        }
+
+        .food-result small { display: block; color: #8c7462; margin-top: 3px; }
+
 
         .manual-fix-box {
             background: #fdf6f0;
@@ -412,6 +442,15 @@ HTML
         <label for="todayFood">🥪 今日飲食日記 (自動識別台灣常見美食)：</label>
 
         <input type="text" id="todayFood" placeholder="試試輸入：中午吃雞排，晚上吃滷肉飯配茶葉蛋">
+
+        <label for="foodSearchInput">🌐 搜尋更多食物／市售商品（名稱或條碼）：</label>
+        <div style="display:flex; gap:8px;">
+            <input type="text" id="foodSearchInput" placeholder="例如：茶葉蛋、豆漿，或掃描商品條碼">
+            <button type="button" id="foodSearchBtn" style="margin-bottom:12px; padding:0 14px; border:0; border-radius:10px; background:#8c7462; color:white; font-weight:700;">搜尋</button>
+        </div>
+        <div id="foodSearchStatus" style="font-size:12px; color:#8c7462;"></div>
+        <div id="foodSearchResults" class="food-search-results"></div>
+        <div id="selectedFoodList" class="selected-food-list"></div>
 
 
 
@@ -566,9 +605,12 @@ HTML
         let baseDetectedCalorie = 0;
 
         let manualAddedCalorie = 0;
+        let selectedFoodEntries = [];
+        let fdaFoodDataPromise = null;
 
 
 
+        // Values are estimates per commonly eaten serving. Preparation and portion size vary.
         const calorieDictionary = [
 
             { keywords: ["雞排", "炸雞排"], calorie: 650, label: "炸雞排(一片) 650卡" },
@@ -578,6 +620,13 @@ HTML
             { keywords: ["牛肉麵"], calorie: 800, label: "牛肉麵(一碗) 800卡" },
 
             { keywords: ["白飯", "米飯", "飯"], calorie: 260, label: "白飯(一碗) 260卡" },
+            { keywords: ["炸雞腿", "炸雞腿排"], calorie: 400, label: "炸雞腿(一支) 約400卡" },
+            { keywords: ["烤雞腿", "滷雞腿", "雞腿肉", "雞腿排", "棒棒腿", "雞腿"], calorie: 250, label: "雞腿(一支，依部位與做法估算) 約250卡" },
+
+            { keywords: ["大杯珍珠奶茶", "大杯珍奶", "大杯波霸奶茶"], calorie: 700, label: "大杯珍珠奶茶(約700ml、正常糖) 約700卡" },
+            { keywords: ["無糖珍珠奶茶", "無糖珍奶", "無糖波霸奶茶"], calorie: 400, label: "無糖珍珠奶茶(一般杯) 約400卡" },
+            { keywords: ["微糖珍珠奶茶", "微糖珍奶", "微糖波霸奶茶"], calorie: 480, label: "微糖珍珠奶茶(一般杯) 約480卡" },
+            { keywords: ["珍珠奶茶", "波霸奶茶", "珍奶", "波霸"], calorie: 550, label: "珍珠奶茶(一般杯、正常糖) 約550卡" },
 
             { keywords: ["雞胸肉", "雞胸"], calorie: 165, label: "雞胸肉(一份) 165卡" },
 
@@ -593,7 +642,7 @@ HTML
 
             { keywords: ["奶茶", "飲料", "手搖飲"], calorie: 300, label: "手搖飲料(一杯) 300卡" },
 
-            { keywords: ["便當"], calorie: 750, label: "排骨/雞腿便當 750卡" },
+            { keywords: ["雞腿便當", "排骨便當", "便當"], calorie: 750, label: "便當(一個) 約750卡" },
 
             { keywords: ["火鍋", "麻辣鍋"], calorie: 900, label: "火鍋(一頓) 900卡" },
 
@@ -627,6 +676,171 @@ HTML
 
 
 
+        function detectFoodItems(inputText) {
+            const candidates = [];
+            calorieDictionary.forEach((item, itemIndex) => {
+                item.keywords.forEach(keyword => {
+                    let fromIndex = 0;
+                    while ((fromIndex = inputText.indexOf(keyword, fromIndex)) !== -1) {
+                        candidates.push({ start: fromIndex, end: fromIndex + keyword.length, item, itemIndex, keyword });
+                        fromIndex += keyword.length;
+                    }
+                });
+            });
+
+            // Prefer the most specific (longest) phrase so "白飯" is not also counted as "飯".
+            candidates.sort((a, b) => (b.end - b.start) - (a.end - a.start) || a.start - b.start || a.itemIndex - b.itemIndex);
+            const accepted = [];
+            candidates.forEach(candidate => {
+                if (!accepted.some(match => candidate.start < match.end && candidate.end > match.start)) {
+                    accepted.push(candidate);
+                }
+            });
+
+            const counts = new Map();
+            accepted.forEach(match => {
+                const quantityText = inputText.slice(match.end).match(/^\s*(\d+)\s*(?:份|個|碗|顆|支|片|杯|條|包)?/);
+                const quantity = quantityText ? Math.max(1, parseInt(quantityText[1], 10)) : 1;
+                counts.set(match.item, (counts.get(match.item) || 0) + quantity);
+            });
+            return [...counts.entries()].map(([item, count]) => ({ item, count }));
+        }
+
+        function getEnergyKcal(nutriments, suffix) {
+            const direct = Number(nutriments?.[`energy-kcal${suffix}`]);
+            if (Number.isFinite(direct) && direct > 0) return Math.round(direct);
+            const energyKj = Number(nutriments?.[`energy${suffix}`]);
+            return Number.isFinite(energyKj) && energyKj > 0 ? Math.round(energyKj / 4.184) : 0;
+        }
+
+        function getLocalFoodResults(query) {
+            return detectFoodItems(query).map(({ item, count }) => ({
+                name: item.label,
+                kcal: item.calorie * count,
+                unit: count > 1 ? `${count}份` : '一份',
+                source: '內建常見食物估值',
+                detail: '估值會因份量、品牌、甜度與做法不同而變動。'
+            }));
+        }
+
+        async function getTaiwanFoodResults(query) {
+            if (!fdaFoodDataPromise) {
+                fdaFoodDataPromise = fetch('https://data.fda.gov.tw/data/opendata/export/20/json')
+                    .then(response => { if (!response.ok) throw new Error('台灣食品資料暫時無法連線'); return response.json(); })
+                    .catch(error => { fdaFoodDataPromise = null; throw error; });
+            }
+            const rows = await fdaFoodDataPromise;
+            const normalizedQuery = query.toLocaleLowerCase();
+            const foods = new Map();
+            rows.forEach(row => {
+                const name = String(row['樣品名稱'] || row['食品名稱'] || row['名稱'] || '');
+                if (!name || !name.toLocaleLowerCase().includes(normalizedQuery)) return;
+                const nutrient = String(row['分析項'] || row['營養素'] || '');
+                if (!nutrient.includes('熱量') && !nutrient.toLowerCase().includes('energy')) return;
+                const kcal = Number(row['每100克含量'] || row['含量'] || row['每100g含量']);
+                if (!Number.isFinite(kcal) || kcal <= 0 || foods.has(name)) return;
+                foods.set(name, { name, kcal: Math.round(kcal), unit: '每100克', source: '台灣食藥署食品營養成分資料集', detail: '資料為每100克；實際份量請依食用重量估算。' });
+            });
+            return [...foods.values()].slice(0, 8);
+        }
+
+        async function getPackagedFoodResults(query) {
+            const fields = 'product_name,brands,code,nutriments,serving_size,serving_quantity,quantity,countries_tags';
+            const isBarcode = /^\d{8,14}$/.test(query.trim());
+            const url = isBarcode
+                ? `https://world.openfoodfacts.org/api/v3/product/${encodeURIComponent(query.trim())}.json?fields=${fields}`
+                : `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=8&fields=${fields}`;
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('市售商品資料暫時無法連線');
+            const data = await response.json();
+            const products = isBarcode ? (data.status === 'success' && data.product ? [data.product] : []) : (data.products || []);
+            return products.map(product => {
+                const nutriments = product.nutriments || {};
+                const servingKcal = getEnergyKcal(nutriments, '_serving');
+                const per100gKcal = getEnergyKcal(nutriments, '_100g');
+                const kcal = servingKcal || per100gKcal;
+                if (!kcal) return null;
+                const unit = servingKcal ? (product.serving_size || '每份') : '每100克';
+                const brand = product.brands ? ` · ${product.brands}` : '';
+                return {
+                    name: `${product.product_name || '未命名商品'}${brand}`,
+                    kcal: Math.round(kcal), unit,
+                    source: 'Open Food Facts（社群資料）',
+                    detail: `${product.quantity || ''}${product.code ? ` · 條碼 ${product.code}` : ''}`.trim()
+                };
+            }).filter(Boolean);
+        }
+
+        function renderFoodSearchResults(items) {
+            const resultsDiv = document.getElementById('foodSearchResults');
+            resultsDiv.replaceChildren();
+            items.forEach((item, index) => {
+                const card = document.createElement('div');
+                card.className = 'food-result';
+                const details = document.createElement('div');
+                const title = document.createElement('strong');
+                title.textContent = `${item.name} · ${item.kcal} 大卡 / ${item.unit}`;
+                const meta = document.createElement('small');
+                meta.textContent = `${item.source}${item.detail ? ` · ${item.detail}` : ''}`;
+                details.append(title, meta);
+                const addButton = document.createElement('button');
+                addButton.type = 'button';
+                addButton.textContent = '加入';
+                addButton.addEventListener('click', () => addSelectedFood(items[index]));
+                card.append(details, addButton);
+                resultsDiv.appendChild(card);
+            });
+        }
+
+        function addSelectedFood(item) {
+            selectedFoodEntries.push(item);
+            renderSelectedFoods();
+            calculateGrandTotal();
+        }
+
+        function renderSelectedFoods() {
+            const list = document.getElementById('selectedFoodList');
+            list.replaceChildren();
+            selectedFoodEntries.forEach((item, index) => {
+                const row = document.createElement('div');
+                row.className = 'selected-food-item';
+                const label = document.createElement('span');
+                label.textContent = `已加入：${item.name} · ${item.kcal} 大卡 / ${item.unit}`;
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.textContent = '移除';
+                remove.addEventListener('click', () => {
+                    selectedFoodEntries.splice(index, 1);
+                    renderSelectedFoods();
+                    calculateGrandTotal();
+                });
+                row.append(label, remove);
+                list.appendChild(row);
+            });
+        }
+
+        document.getElementById('foodSearchBtn').addEventListener('click', async function () {
+            const query = document.getElementById('foodSearchInput').value.trim();
+            const status = document.getElementById('foodSearchStatus');
+            if (!query) { status.textContent = '請輸入食物名稱或商品條碼。'; return; }
+            status.textContent = '正在搜尋台灣食品資料與市售商品資料…';
+            document.getElementById('foodSearchResults').replaceChildren();
+            const results = await Promise.allSettled([
+                /^\d{8,14}$/.test(query) ? Promise.resolve([]) : getTaiwanFoodResults(query),
+                getPackagedFoodResults(query)
+            ]);
+            const found = [...getLocalFoodResults(query), ...results.flatMap(result => result.status === 'fulfilled' ? result.value : [])];
+            renderFoodSearchResults(found);
+            const errors = results.filter(result => result.status === 'rejected');
+            if (found.length) status.textContent = `找到 ${found.length} 筆結果；資料庫涵蓋不完整，加入前請核對份量與標示。`;
+            else if (errors.length === results.length) status.textContent = '目前無法連線到資料庫，請稍後再試，或使用下方手動熱量欄位。';
+            else status.textContent = '沒有找到含熱量資料的品項；可改用條碼、較短關鍵字，或手動輸入。';
+        });
+
+        document.getElementById('foodSearchInput').addEventListener('keydown', event => {
+            if (event.key === 'Enter') document.getElementById('foodSearchBtn').click();
+        });
+
         document.getElementById('todayFood').addEventListener('input', function () {
 
             const inputText = this.value;
@@ -648,32 +862,9 @@ HTML
 
                 manualFixBlock.style.display = 'block';
 
-                calorieDictionary.forEach(item => {
-
-                    let matchCount = 0;
-
-                    item.keywords.forEach(keyword => {
-
-                        if (keyword && inputText.includes(keyword)) {
-
-                            const regex = new RegExp(keyword, 'g');
-
-                            const matches = inputText.match(regex);
-
-                            if (matches) matchCount = matches.length;
-
-                        }
-
-                    });
-
-                    if (matchCount > 0) {
-
-                        totalCal += (item.calorie * matchCount);
-
-                        detectedItems.push(`${item.label} x${matchCount}`);
-
-                    }
-
+                detectFoodItems(inputText).forEach(({ item, count }) => {
+                    totalCal += item.calorie * count;
+                    detectedItems.push(`${item.label} x${count}`);
                 });
 
             } else {
@@ -728,7 +919,7 @@ HTML
 
         function calculateGrandTotal() {
 
-            const finalTotal = baseDetectedCalorie + manualAddedCalorie;
+            const finalTotal = baseDetectedCalorie + manualAddedCalorie + selectedFoodEntries.reduce((sum, item) => sum + item.kcal, 0);
 
             document.getElementById('previewCalorieText').innerText = finalTotal;
 
@@ -762,7 +953,7 @@ HTML
 
             const todayFood = document.getElementById('todayFood').value;
 
-            const finalTotal = baseDetectedCalorie + manualAddedCalorie;
+            const finalTotal = baseDetectedCalorie + manualAddedCalorie + selectedFoodEntries.reduce((sum, item) => sum + item.kcal, 0);
 
 
 
@@ -776,7 +967,7 @@ HTML
 
                 weight: parseFloat(todayWeight),
 
-                food: todayFood,
+                food: [todayFood, ...selectedFoodEntries.map(item => `${item.name} (${item.kcal} kcal, ${item.source})`)].filter(Boolean).join('；'),
 
                 calories: finalTotal,
 
@@ -808,6 +999,11 @@ HTML
             document.getElementById('todayWeight').value = '';
 
             document.getElementById('todayFood').value = '';
+            document.getElementById('foodSearchInput').value = '';
+            document.getElementById('foodSearchResults').replaceChildren();
+            document.getElementById('foodSearchStatus').textContent = '';
+            selectedFoodEntries = [];
+            renderSelectedFoods();
 
             document.getElementById('manualCalorieInput').value = '';
 
@@ -1061,3 +1257,4 @@ HTML
 </body>
 
 </html>
+

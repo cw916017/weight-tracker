@@ -621,7 +621,12 @@ HTML
 
             { keywords: ["白飯", "米飯", "飯"], calorie: 260, label: "白飯(一碗) 260卡" },
             { keywords: ["炸雞腿", "炸雞腿排"], calorie: 400, label: "炸雞腿(一支) 約400卡" },
-            { keywords: ["烤雞腿", "滷雞腿", "雞腿"], calorie: 250, label: "雞腿(一支) 約250卡" },
+            { keywords: ["烤雞腿", "滷雞腿", "雞腿肉", "雞腿排", "棒棒腿", "雞腿"], calorie: 250, label: "雞腿(一支，依部位與做法估算) 約250卡" },
+
+            { keywords: ["大杯珍珠奶茶", "大杯珍奶", "大杯波霸奶茶"], calorie: 700, label: "大杯珍珠奶茶(約700ml、正常糖) 約700卡" },
+            { keywords: ["無糖珍珠奶茶", "無糖珍奶", "無糖波霸奶茶"], calorie: 400, label: "無糖珍珠奶茶(一般杯) 約400卡" },
+            { keywords: ["微糖珍珠奶茶", "微糖珍奶", "微糖波霸奶茶"], calorie: 480, label: "微糖珍珠奶茶(一般杯) 約480卡" },
+            { keywords: ["珍珠奶茶", "波霸奶茶", "珍奶", "波霸"], calorie: 550, label: "珍珠奶茶(一般杯、正常糖) 約550卡" },
 
             { keywords: ["雞胸肉", "雞胸"], calorie: 165, label: "雞胸肉(一份) 165卡" },
 
@@ -706,6 +711,16 @@ HTML
             if (Number.isFinite(direct) && direct > 0) return Math.round(direct);
             const energyKj = Number(nutriments?.[`energy${suffix}`]);
             return Number.isFinite(energyKj) && energyKj > 0 ? Math.round(energyKj / 4.184) : 0;
+        }
+
+        function getLocalFoodResults(query) {
+            return detectFoodItems(query).map(({ item, count }) => ({
+                name: item.label,
+                kcal: item.calorie * count,
+                unit: count > 1 ? `${count}份` : '一份',
+                source: '內建常見食物估值',
+                detail: '估值會因份量、品牌、甜度與做法不同而變動。'
+            }));
         }
 
         async function getTaiwanFoodResults(query) {
@@ -814,7 +829,7 @@ HTML
                 /^\d{8,14}$/.test(query) ? Promise.resolve([]) : getTaiwanFoodResults(query),
                 getPackagedFoodResults(query)
             ]);
-            const found = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+            const found = [...getLocalFoodResults(query), ...results.flatMap(result => result.status === 'fulfilled' ? result.value : [])];
             renderFoodSearchResults(found);
             const errors = results.filter(result => result.status === 'rejected');
             if (found.length) status.textContent = `找到 ${found.length} 筆結果；資料庫涵蓋不完整，加入前請核對份量與標示。`;

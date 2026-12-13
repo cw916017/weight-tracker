@@ -569,6 +569,7 @@ HTML
 
 
 
+        // Values are estimates per commonly eaten serving. Preparation and portion size vary.
         const calorieDictionary = [
 
             { keywords: ["雞排", "炸雞排"], calorie: 650, label: "炸雞排(一片) 650卡" },
@@ -578,6 +579,8 @@ HTML
             { keywords: ["牛肉麵"], calorie: 800, label: "牛肉麵(一碗) 800卡" },
 
             { keywords: ["白飯", "米飯", "飯"], calorie: 260, label: "白飯(一碗) 260卡" },
+            { keywords: ["炸雞腿", "炸雞腿排"], calorie: 400, label: "炸雞腿(一支) 約400卡" },
+            { keywords: ["烤雞腿", "滷雞腿", "雞腿"], calorie: 250, label: "雞腿(一支) 約250卡" },
 
             { keywords: ["雞胸肉", "雞胸"], calorie: 165, label: "雞胸肉(一份) 165卡" },
 
@@ -593,7 +596,7 @@ HTML
 
             { keywords: ["奶茶", "飲料", "手搖飲"], calorie: 300, label: "手搖飲料(一杯) 300卡" },
 
-            { keywords: ["便當"], calorie: 750, label: "排骨/雞腿便當 750卡" },
+            { keywords: ["雞腿便當", "排骨便當", "便當"], calorie: 750, label: "便當(一個) 約750卡" },
 
             { keywords: ["火鍋", "麻辣鍋"], calorie: 900, label: "火鍋(一頓) 900卡" },
 
@@ -627,6 +630,36 @@ HTML
 
 
 
+        function detectFoodItems(inputText) {
+            const candidates = [];
+            calorieDictionary.forEach((item, itemIndex) => {
+                item.keywords.forEach(keyword => {
+                    let fromIndex = 0;
+                    while ((fromIndex = inputText.indexOf(keyword, fromIndex)) !== -1) {
+                        candidates.push({ start: fromIndex, end: fromIndex + keyword.length, item, itemIndex, keyword });
+                        fromIndex += keyword.length;
+                    }
+                });
+            });
+
+            // Prefer the most specific (longest) phrase so "白飯" is not also counted as "飯".
+            candidates.sort((a, b) => (b.end - b.start) - (a.end - a.start) || a.start - b.start || a.itemIndex - b.itemIndex);
+            const accepted = [];
+            candidates.forEach(candidate => {
+                if (!accepted.some(match => candidate.start < match.end && candidate.end > match.start)) {
+                    accepted.push(candidate);
+                }
+            });
+
+            const counts = new Map();
+            accepted.forEach(match => {
+                const quantityText = inputText.slice(match.end).match(/^\s*(\d+)\s*(?:份|個|碗|顆|支|片|杯|條|包)?/);
+                const quantity = quantityText ? Math.max(1, parseInt(quantityText[1], 10)) : 1;
+                counts.set(match.item, (counts.get(match.item) || 0) + quantity);
+            });
+            return [...counts.entries()].map(([item, count]) => ({ item, count }));
+        }
+
         document.getElementById('todayFood').addEventListener('input', function () {
 
             const inputText = this.value;
@@ -648,32 +681,9 @@ HTML
 
                 manualFixBlock.style.display = 'block';
 
-                calorieDictionary.forEach(item => {
-
-                    let matchCount = 0;
-
-                    item.keywords.forEach(keyword => {
-
-                        if (keyword && inputText.includes(keyword)) {
-
-                            const regex = new RegExp(keyword, 'g');
-
-                            const matches = inputText.match(regex);
-
-                            if (matches) matchCount = matches.length;
-
-                        }
-
-                    });
-
-                    if (matchCount > 0) {
-
-                        totalCal += (item.calorie * matchCount);
-
-                        detectedItems.push(`${item.label} x${matchCount}`);
-
-                    }
-
+                detectFoodItems(inputText).forEach(({ item, count }) => {
+                    totalCal += item.calorie * count;
+                    detectedItems.push(`${item.label} x${count}`);
                 });
 
             } else {
@@ -1061,3 +1071,4 @@ HTML
 </body>
 
 </html>
+
